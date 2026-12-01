@@ -4,5 +4,11 @@ dist/
 coverage/
 .DS_Store
 *.log
-.env*
+
+# Variables de entorno: nunca subir los .env reales, solo los de ejemplo.
+.env
+.env.*
 !.env.example
+
+# Solicitudes de viaje guardadas por el backend (datos personales).
+backend/data/

@@ -2858,6 +2858,8 @@
             err_email: "Ingresa un correo electrónico válido.",
             err_date: "Selecciona una fecha estimada de viaje.",
             err_dest: "Elige al menos un destino de Costa, Sierra o Selva.",
+            err_server: "No pudimos enviar tu solicitud. Inténtalo de nuevo en unos minutos.",
+            err_rate: "Has enviado demasiadas solicitudes. Espera unos minutos e inténtalo otra vez.",
             card_stage_cta: "▶ VER EN PORTADA",
             card_stage_active: "✓ EN PORTADA",
             sheet_hero_cta: "▶ VER EN PORTADA",
@@ -2951,6 +2953,8 @@
             err_email: "Please enter a valid email address.",
             err_date: "Please choose an estimated departure date.",
             err_dest: "Select at least one destination across Coast, Highlands, or Jungle.",
+            err_server: "We couldn't send your request. Please try again in a few minutes.",
+            err_rate: "Too many requests. Please wait a few minutes and try again.",
             card_stage_cta: "▶ HERO PREVIEW",
             card_stage_active: "✓ ON HERO STAGE",
             sheet_hero_cta: "▶ HERO PREVIEW",
@@ -4510,8 +4514,14 @@
         const confirmDetails = document.getElementById("confirm-details");
         const btnEditPlan = document.getElementById("btn-edit-plan");
 
-        tripForm.addEventListener("submit", (e) => {
+        const escapeHtml = (value) =>
+          String(value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+        const submitBtn = tripForm.querySelector(".form-submit");
+        let submitting = false;
+
+        tripForm.addEventListener("submit", async (e) => {
           e.preventDefault();
+          if (submitting) return;
           const fullName = document.getElementById("f-name").value.trim();
           const email = document.getElementById("f-email").value.trim();
           const travelDate = document.getElementById("f-date").value.trim();
@@ -4540,15 +4550,56 @@
           const picked = DESTINATIONS.filter((d) => state.selectedIds.has(d.id));
           const totalNights = picked.reduce((acc, d) => acc + d.recommendedNights, 0);
           const stopNames = picked.map((d) => d[state.lang].shortName).join(" · ");
-          const refCode = "PERU-" + String(Math.floor(1000 + Math.random() * 9000));
+
+          // Envío al backend: él valida de nuevo, guarda la solicitud y genera la referencia.
+          let refCode;
+          submitting = true;
+          submitBtn.disabled = true;
+          try {
+            const res = await fetch("/api/solicitudes", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                fullName,
+                email,
+                travelDate,
+                travelers: Number(travelers),
+                style: styleSel.value,
+                selectedIds: [...state.selectedIds],
+                notes,
+                lang: state.lang,
+              }),
+            });
+            const payload = await res.json().catch(() => ({}));
+            if (res.status === 422 && payload.fields) {
+              const f = payload.fields;
+              if (f.fullName) errName.textContent = f.fullName;
+              if (f.email) errEmail.textContent = f.email;
+              if (f.travelDate) errDate.textContent = f.travelDate;
+              const other = f.selectedIds || f.travelers || f.style || f.notes;
+              if (other) errDest.textContent = other;
+              return;
+            }
+            if (!res.ok || !payload.ref) {
+              errDest.textContent = t(res.status === 429 ? "err_rate" : "err_server");
+              return;
+            }
+            refCode = payload.ref;
+          } catch {
+            errDest.textContent = t("err_server");
+            return;
+          } finally {
+            submitting = false;
+            submitBtn.disabled = false;
+          }
 
           confirmRef.textContent = `REF · ${refCode}`;
           confirmDetails.innerHTML = `
-            <div><strong>${state.lang === "es" ? "Viajero:" : "Traveler:"}</strong> ${fullName} (${email})</div>
-            <div><strong>${state.lang === "es" ? "Salida estimada:" : "Departure:"}</strong> ${travelDate} · ${travelers} ${state.lang === "es" ? "personas" : "guests"}</div>
-            <div><strong>${state.lang === "es" ? "Estilo:" : "Style:"}</strong> ${styleLabel}</div>
-            <div><strong>${state.lang === "es" ? "Destinos:" : "Route:"}</strong> ${stopNames} (${totalNights} ${t("nights_unit")})</div>
-            ${notes ? `<div><strong>${state.lang === "es" ? "Notas:" : "Notes:"}</strong> ${notes.replace(/</g, "&lt;")}</div>` : ""}
+            <div><strong>${state.lang === "es" ? "Viajero:" : "Traveler:"}</strong> ${escapeHtml(fullName)} (${escapeHtml(email)})</div>
+            <div><strong>${state.lang === "es" ? "Salida estimada:" : "Departure:"}</strong> ${escapeHtml(travelDate)} · ${escapeHtml(travelers)} ${state.lang === "es" ? "personas" : "guests"}</div>
+            <div><strong>${state.lang === "es" ? "Estilo:" : "Style:"}</strong> ${escapeHtml(styleLabel)}</div>
+            <div><strong>${state.lang === "es" ? "Destinos:" : "Route:"}</strong> ${escapeHtml(stopNames)} (${totalNights} ${t("nights_unit")})</div>
+            ${notes ? `<div><strong>${state.lang === "es" ? "Notas:" : "Notes:"}</strong> ${escapeHtml(notes)}</div>` : ""}
           `;
 
           tripForm.classList.add("is-hidden");
